@@ -37,6 +37,9 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
       S3_UPLOAD_TTL: ${S3_UPLOAD_TTL:-15m}
+      ML_ADDRESS: ${ML_ADDRESS:-}
+      ML_TIMEOUT: ${ML_TIMEOUT:-10s}
+      ML_INSECURE: ${ML_INSECURE:-false}
       PUSH_PUBLIC_KEY: ${PUSH_PUBLIC_KEY:-}
       DATABASE_URL: &database-url postgres://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}?sslmode=disable
     depends_on:

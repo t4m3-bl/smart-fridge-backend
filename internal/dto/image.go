@@ -27,6 +27,13 @@ type ImageUploadTarget struct {
 	RequiredHeaders map[string]string
 }
 
+type ProductRecognition struct {
+	Name           string
+	Category       string
+	ProductionDate string
+	ExpiryDate     string
+}
+
 type ImageDeleteInput struct {
 	OperationID     uuid.UUID
 	ProductID       domain.ProductID

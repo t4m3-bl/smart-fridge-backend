@@ -17,21 +17,38 @@ type ImageStorage interface {
 }
 
 type ProductImageService struct {
-	storage ImageStorage
+	storage    ImageStorage
+	recognizer ProductRecognizer
 }
 
-func NewProductImageService(storage ImageStorage) *ProductImageService {
-	return &ProductImageService{storage: storage}
+func NewProductImageService(
+	storage ImageStorage,
+	recognizer ProductRecognizer,
+) *ProductImageService {
+	return &ProductImageService{
+		storage:    storage,
+		recognizer: recognizer,
+	}
 }
 
 // PrepareUploads creates presigned PUT URLs for product images.
 // It does not create or update products.
 func (s *ProductImageService) PrepareUploads(ctx context.Context, userID domain.UserID, inputs []dto.ImageUploadInput) ([]dto.ImageUploadTarget, error) {
+	prefix := fmt.Sprintf("products/%s/images/", uuid.UUID(userID))
+	return s.prepareUploads(ctx, userID, inputs, prefix)
+}
+
+func (s *ProductImageService) prepareUploads(
+	ctx context.Context,
+	userID domain.UserID,
+	inputs []dto.ImageUploadInput,
+	prefix string,
+) ([]dto.ImageUploadTarget, error) {
 	targets := make([]dto.ImageUploadTarget, 0, len(inputs))
 
 	for _, input := range inputs {
 		objectID := makeUploadObjectID(userID, input.OperationID)
-		key := productImageKey(userID, input.OperationID, objectID)
+		key := imageUploadKey(prefix, input.OperationID, objectID)
 
 		res, err := s.storage.PresignPut(
 			ctx,
@@ -39,7 +56,7 @@ func (s *ProductImageService) PrepareUploads(ctx context.Context, userID domain.
 			input.ContentType,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("presign product image upload: %w", err)
+			return nil, fmt.Errorf("presign image upload: %w", err)
 		}
 
 		targets = append(targets, dto.ImageUploadTarget{
@@ -55,13 +72,8 @@ func (s *ProductImageService) PrepareUploads(ctx context.Context, userID domain.
 	return targets, nil
 }
 
-func productImageKey(userID domain.UserID, operationID, objectID uuid.UUID) string {
-	return fmt.Sprintf(
-		"%s%s/%s",
-		fmt.Sprintf("products/%s/images/", uuid.UUID(userID)),
-		operationID,
-		objectID,
-	)
+func imageUploadKey(prefix string, operationID, objectID uuid.UUID) string {
+	return fmt.Sprintf("%s%s/%s", prefix, operationID, objectID)
 }
 
 func makeUploadObjectID(userID domain.UserID, operationID uuid.UUID) uuid.UUID {

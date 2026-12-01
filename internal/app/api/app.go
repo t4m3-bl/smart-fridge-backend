@@ -6,6 +6,7 @@ import (
 	"smart-fridge-backend/internal/repository/postgres"
 	"smart-fridge-backend/internal/repository/postgres/sqlc"
 	"smart-fridge-backend/internal/repository/s3"
+	"smart-fridge-backend/internal/transport/grpcclient"
 	"smart-fridge-backend/internal/transport/http/api"
 	"smart-fridge-backend/internal/transport/http/controllers"
 	"smart-fridge-backend/internal/transport/http/utils/cookie"
@@ -33,6 +34,7 @@ func New(cfg *config.API) *fx.App {
 var infrastructure = fx.Module("infrastructure",
 	fx.Provide(
 		newImageStorage,
+		newRecognitionClient,
 		fx.Annotate(postgres.NewProductRepository, fx.As(new(service.ProductRepository))),
 		fx.Annotate(postgres.NewCategoryRepository, fx.As(new(controllers.CategoryRepository))),
 		fx.Annotate(postgres.NewSettingsRepository, fx.As(new(service.SettingsRepository))),
@@ -93,8 +95,18 @@ func newProductService(repo service.ProductRepository, imageStorage service.Imag
 	return service.NewProductService(repo, imageStorage)
 }
 
-func newProductImageService(imageStorage service.ImageStorage) *service.ProductImageService {
-	return service.NewProductImageService(imageStorage)
+func newProductImageService(imageStorage service.ImageStorage, recognizer service.ProductRecognizer) *service.ProductImageService {
+	return service.NewProductImageService(imageStorage, recognizer)
+}
+
+func newRecognitionClient(lifecycle fx.Lifecycle, cfg *config.API) (service.ProductRecognizer, error) {
+	client, err := grpcclient.NewRecognitionClient(cfg.ML)
+	if err != nil {
+		return nil, err
+	}
+
+	lifecycle.Append(fx.StopHook(client.Close))
+	return client, nil
 }
 
 func newPool(cfg *config.API) (*pgxpool.Pool, error) {

@@ -39,6 +39,24 @@ var domainErrMappings = []errMapping{
 		"image storage request failed",
 	},
 	{
+		domain.ErrRecognitionUnavailable,
+		http.StatusServiceUnavailable,
+		"recognition_unavailable",
+		"product recognition is unavailable",
+	},
+	{
+		domain.ErrRecognitionFailed,
+		http.StatusBadGateway,
+		"recognition_failed",
+		"product recognition request failed",
+	},
+	{
+		domain.ErrRecognitionTimeout,
+		http.StatusGatewayTimeout,
+		"recognition_timeout",
+		"product recognition request timed out",
+	},
+	{
 		domain.ErrVersionConflict,
 		http.StatusPreconditionFailed,
 		"version_conflict",

@@ -23,10 +23,9 @@ COPY --from=build-stage /api /api
 COPY --from=build-stage /notification-worker /notification-worker
 COPY --from=build-stage /go/bin/goose /goose
 COPY --from=build-stage /app/migrations /migrations
-COPY --from=build-stage /app/configs /app/configs
 
 EXPOSE 8080
 
 USER nonroot:nonroot
 
-ENTRYPOINT ["/smart-fridge-backend"]
+ENTRYPOINT ["/api"]

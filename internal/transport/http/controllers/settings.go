@@ -63,8 +63,7 @@ func toSettingsChanges(b api.PatchSettingsJSONRequestBody) (domain.SettingsChang
 			return domain.SettingsChanges{}, domain.NewValidationErr("notificationTime", "must be HH:MM:SS")
 		}
 
-		clock := time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second
-		c.NotificationTime = &clock
+		c.NotificationTime = new(time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second)
 	}
 
 	if b.Indicators != nil {

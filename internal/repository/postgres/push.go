@@ -7,8 +7,8 @@ import (
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/dto"
 	"smart-fridge-backend/internal/repository/postgres/sqlc"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -33,17 +33,17 @@ func (r *PushSubscriptionRepository) Upsert(ctx context.Context, userID domain.U
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, domain.ErrAlreadyExists
+			return uuid.Nil(), domain.ErrAlreadyExists
 		}
-		return uuid.Nil, fmt.Errorf("upsert push subscription: %w", err)
+		return uuid.Nil(), fmt.Errorf("upsert push subscription: %w", err)
 	}
 
 	return id, nil
 }
 
-func (r *PushSubscriptionRepository) Revoke(ctx context.Context, userID domain.UserID, subscriptionID uuid.UUID) error {
+func (r *PushSubscriptionRepository) Revoke(ctx context.Context, userID domain.UserID, subscriptionID domain.PushSubscriptionID) error {
 	if err := r.q.RevokePushSubscription(ctx, sqlc.RevokePushSubscriptionParams{
-		ID:     subscriptionID,
+		ID:     uuid.UUID(subscriptionID),
 		UserID: uuid.UUID(userID),
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -56,8 +56,9 @@ func (r *PushSubscriptionRepository) Revoke(ctx context.Context, userID domain.U
 }
 
 func (r *PushSubscriptionRepository) RevokeBrowser(ctx context.Context, hash string) error {
-	if err := r.q.RevokePushBrowser(ctx, &hash); err != nil {
+	if err := r.q.RevokePushSubscriptions(ctx, &hash); err != nil {
 		return fmt.Errorf("revoke browser push: %w", err)
 	}
+
 	return nil
 }

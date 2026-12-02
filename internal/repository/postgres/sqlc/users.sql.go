@@ -8,80 +8,81 @@ package sqlc
 import (
 	"context"
 
-	"github.com/google/uuid"
+	"uuid"
 )
 
 const createUser = `-- name: CreateUser :exec
-INSERT INTO users (id, email)
-VALUES ($1, $2)
+INSERT INTO users (id, email, password_hash)
+VALUES ($1, $2, $3)
 `
 
 type CreateUserParams struct {
-	ID    uuid.UUID
-	Email string
+	ID           uuid.UUID
+	Email        string
+	PasswordHash *string
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
-	_, err := q.db.Exec(ctx, createUser, arg.ID, arg.Email)
+	_, err := q.db.Exec(ctx, createUser, arg.ID, arg.Email, arg.PasswordHash)
 	return err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email
-FROM users
-WHERE email = $1
+SELECT id, email, password_hash, created_at FROM users WHERE email = $1
 `
 
-type GetUserByEmailRow struct {
-	ID    uuid.UUID
-	Email string
-}
-
-func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
+func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByEmail, email)
-	var i GetUserByEmailRow
-	err := row.Scan(&i.ID, &i.Email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.CreatedAt,
+	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email
-FROM users
-WHERE id = $1
+SELECT id, email, password_hash, created_at FROM users WHERE id = $1
 `
 
-type GetUserByIDRow struct {
-	ID    uuid.UUID
-	Email string
-}
-
-func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (GetUserByIDRow, error) {
+func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByID, id)
-	var i GetUserByIDRow
-	err := row.Scan(&i.ID, &i.Email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.CreatedAt,
+	)
 	return i, err
 }
 
 const getUserByIdentity = `-- name: GetUserByIdentity :one
-SELECT u.id, u.email
-FROM users u
-JOIN identities i ON u.id = i.user_id
-WHERE i.provider = $1 AND i.provider_user_id = $2
+SELECT id, email, password_hash, created_at
+FROM users
+WHERE id = (
+    SELECT i.user_id
+    FROM identities AS i
+    WHERE i.provider = $1
+      AND i.provider_user_id = $2
+)
 `
 
 type GetUserByIdentityParams struct {
 	Provider       string
-	ProviderUserID *string
+	ProviderUserID string
 }
 
-type GetUserByIdentityRow struct {
-	ID    uuid.UUID
-	Email string
-}
-
-func (q *Queries) GetUserByIdentity(ctx context.Context, arg GetUserByIdentityParams) (GetUserByIdentityRow, error) {
+func (q *Queries) GetUserByIdentity(ctx context.Context, arg GetUserByIdentityParams) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByIdentity, arg.Provider, arg.ProviderUserID)
-	var i GetUserByIdentityRow
-	err := row.Scan(&i.ID, &i.Email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.CreatedAt,
+	)
 	return i, err
 }

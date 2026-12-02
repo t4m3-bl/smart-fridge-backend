@@ -18,6 +18,7 @@ var (
 	ErrUnknownProvider         = errors.New("unknown_provider")
 	ErrProviderUnavailable     = errors.New("provider_unavailable")
 	ErrPreconditionRequired    = errors.New("precondition_required")
+	ErrGone                    = errors.New("gone")
 )
 
 type ValidationError struct {

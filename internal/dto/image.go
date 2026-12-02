@@ -12,6 +12,12 @@ type ImageUploadInput struct {
 	ContentType string
 }
 
+type ImageUploadResult struct {
+	URL       string
+	Headers   map[string]string
+	ExpiresAt time.Time
+}
+
 type ImageUploadTarget struct {
 	OperationID     uuid.UUID
 	ObjectID        string

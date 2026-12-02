@@ -8,45 +8,35 @@ package sqlc
 import (
 	"context"
 
-	"github.com/google/uuid"
+	"uuid"
 )
 
 const createIdentity = `-- name: CreateIdentity :exec
-INSERT INTO identities (id, user_id, provider, provider_user_id, password_hash)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO identities (user_id, provider, provider_user_id)
+VALUES ($1, $2, $3)
 `
 
 type CreateIdentityParams struct {
-	ID             uuid.UUID
 	UserID         uuid.UUID
 	Provider       string
-	ProviderUserID *string
-	PasswordHash   *string
+	ProviderUserID string
 }
 
 func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) error {
-	_, err := q.db.Exec(ctx, createIdentity,
-		arg.ID,
-		arg.UserID,
-		arg.Provider,
-		arg.ProviderUserID,
-		arg.PasswordHash,
-	)
+	_, err := q.db.Exec(ctx, createIdentity, arg.UserID, arg.Provider, arg.ProviderUserID)
 	return err
 }
 
 const getIdentitiesByUserID = `-- name: GetIdentitiesByUserID :many
-SELECT id, user_id, provider, provider_user_id, password_hash
+SELECT provider, provider_user_id
 FROM identities
 WHERE user_id = $1
+ORDER BY created_at
 `
 
 type GetIdentitiesByUserIDRow struct {
-	ID             uuid.UUID
-	UserID         uuid.UUID
 	Provider       string
-	ProviderUserID *string
-	PasswordHash   *string
+	ProviderUserID string
 }
 
 func (q *Queries) GetIdentitiesByUserID(ctx context.Context, userID uuid.UUID) ([]GetIdentitiesByUserIDRow, error) {
@@ -58,13 +48,7 @@ func (q *Queries) GetIdentitiesByUserID(ctx context.Context, userID uuid.UUID) (
 	var items []GetIdentitiesByUserIDRow
 	for rows.Next() {
 		var i GetIdentitiesByUserIDRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.Provider,
-			&i.ProviderUserID,
-			&i.PasswordHash,
-		); err != nil {
+		if err := rows.Scan(&i.Provider, &i.ProviderUserID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

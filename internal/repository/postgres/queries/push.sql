@@ -28,6 +28,11 @@ SET
 WHERE id = @id
     AND user_id = @user_id
     AND revoked_at IS NULL;
--- name: RevokePushBrowser :exec
-UPDATE push_subscriptions SET revoked_at=now(),updated_at=now()
-WHERE logout_token_hash = sqlc.narg('logout_token_hash') AND revoked_at IS NULL;
+
+-- name: RevokePushSubscriptions :exec
+UPDATE push_subscriptions
+SET
+    revoked_at=now(),
+    updated_at=now()
+WHERE logout_token_hash = @logout_token_hash
+    AND revoked_at IS NULL;

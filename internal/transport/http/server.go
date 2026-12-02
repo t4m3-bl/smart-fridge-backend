@@ -34,7 +34,7 @@ type Server struct {
 	done   chan struct{}
 }
 
-func NewServer(cfg *config.Config, auth OpenApiAuthenticator, h api.StrictServerInterface) (*Server, error) {
+func NewServer(cfg *config.API, auth OpenApiAuthenticator, h api.StrictServerInterface) (*Server, error) {
 	// get open-api spec
 	spec, err := api.GetSpec()
 	if err != nil {
@@ -58,15 +58,14 @@ func NewServer(cfg *config.Config, auth OpenApiAuthenticator, h api.StrictServer
 	e.Use(echoMiddleware.Gzip())
 
 	// prod mode addons
-	if cfg.App.Env == config.PROD {
+	if cfg.Env == config.EnvProd {
 		e.Use(echoMiddleware.Secure())
 	}
 
 	// auth middleware
 	openAPIValidator := echomiddleware.OapiRequestValidatorWithOptions(spec, &echomiddleware.Options{
 		ErrorHandler: func(_ *echo.Context, err *echo.HTTPError) error {
-			var securityError *openapi3filter.SecurityRequirementsError
-			if errors.As(err, &securityError) {
+			if _, ok := errors.AsType[*openapi3filter.SecurityRequirementsError](err); ok {
 				return echo.ErrUnauthorized
 			}
 			return err

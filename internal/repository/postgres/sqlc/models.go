@@ -7,8 +7,8 @@ package sqlc
 import (
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"uuid"
 )
 
 type Category struct {
@@ -17,11 +17,9 @@ type Category struct {
 }
 
 type Identity struct {
-	ID             uuid.UUID
 	UserID         uuid.UUID
 	Provider       string
-	ProviderUserID *string
-	PasswordHash   *string
+	ProviderUserID string
 	CreatedAt      time.Time
 }
 
@@ -56,10 +54,10 @@ type PushSubscription struct {
 	Endpoint        string
 	P256dh          string
 	Auth            string
+	LogoutTokenHash *string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	RevokedAt       *time.Time
-	LogoutTokenHash *string
 }
 
 type Session struct {
@@ -79,7 +77,8 @@ type Setting struct {
 }
 
 type User struct {
-	ID        uuid.UUID
-	Email     string
-	CreatedAt time.Time
+	ID           uuid.UUID
+	Email        string
+	PasswordHash *string
+	CreatedAt    time.Time
 }

@@ -6,137 +6,151 @@ import (
 	"errors"
 	"fmt"
 	"smart-fridge-backend/internal/domain"
+	"smart-fridge-backend/internal/repository/postgres/sqlc"
 	"strings"
 	"time"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type NotificationRepository struct{ pool *pgxpool.Pool }
+const (
+	maxNameRunes = 40
+	tagPrefix    = "fridge-daily-"
+	fridgeURL    = "/fridge"
+)
 
-func NewNotificationRepository(pool *pgxpool.Pool) *NotificationRepository {
-	return &NotificationRepository{pool: pool}
+type NotificationRepository struct {
+	q *sqlc.Queries
+}
+
+func NewNotificationRepository(db sqlc.DBTX) *NotificationRepository {
+	return &NotificationRepository{q: sqlc.New(db)}
 }
 
 func (r *NotificationRepository) ListSchedules(ctx context.Context) ([]domain.NotificationSchedule, error) {
-	const query = `SELECT s.user_id,s.notification_time,s.timezone FROM settings s
- WHERE s.has_notifications AND EXISTS(SELECT 1 FROM push_subscriptions sub WHERE sub.user_id=s.user_id AND sub.revoked_at IS NULL)
- ORDER BY s.user_id`
-	rows, err := r.pool.Query(ctx, query)
+	rows, err := r.q.ListNotificationSchedules(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list notification schedules: %w", err)
 	}
-	defer rows.Close()
-	schedules := make([]domain.NotificationSchedule, 0)
-	for rows.Next() {
-		var schedule domain.NotificationSchedule
-		var userID uuid.UUID
-		var clock pgtype.Time
-		if err = rows.Scan(&userID, &clock, &schedule.Timezone); err != nil {
-			return nil, fmt.Errorf("scan notification schedule: %w", err)
-		}
-		schedule.UserID = domain.UserID(userID)
-		schedule.NotificationTime = time.Duration(clock.Microseconds) * time.Microsecond
-		schedules = append(schedules, schedule)
+
+	schedules := make([]domain.NotificationSchedule, 0, len(rows))
+	for _, row := range rows {
+		schedules = append(schedules, domain.NotificationSchedule{
+			UserID:           domain.UserID(row.UserID),
+			NotificationTime: durationFromPG(row.NotificationTime),
+			Timezone:         row.Timezone,
+		})
 	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("read notification schedules: %w", err)
-	}
+
 	return schedules, nil
 }
 
-func (r *NotificationRepository) Prepare(ctx context.Context, schedule domain.NotificationSchedule, now time.Time) (domain.DailySummary, error) {
-	const query = `WITH notification_indicators AS (
- SELECT color,max_days FROM indicators WHERE user_id=$1
- ORDER BY max_days NULLS LAST LIMIT 2
- )
- SELECT summary.names,summary.total,($3::timestamptz AT TIME ZONE s.timezone)::date,
- ((($3::timestamptz AT TIME ZONE s.timezone)::date+1)::timestamp AT TIME ZONE s.timezone) FROM settings s
- CROSS JOIN LATERAL (
- SELECT array_agg(name ORDER BY effective_expires_at,id) AS names,max(total) AS total FROM (
- SELECT p.id,p.name,p.effective_expires_at,count(*) OVER() AS total
- FROM products p
- JOIN LATERAL (
-  SELECT i.color,i.max_days FROM notification_indicators i
-  WHERE i.max_days IS NOT NULL
-   AND p.effective_expires_at-($3::timestamptz AT TIME ZONE s.timezone)::date <= i.max_days
-  ORDER BY i.max_days LIMIT 1
- ) active_indicator ON true
- WHERE p.user_id=s.user_id
- AND p.effective_expires_at >= ($3::timestamptz AT TIME ZONE s.timezone)::date
- ORDER BY p.effective_expires_at,p.id LIMIT 8
- ) items ) summary
- WHERE s.user_id=$1 AND s.has_notifications
- AND s.notification_time=$2::time AND s.timezone=$4
- AND ($3::timestamptz AT TIME ZONE s.timezone)::time>=s.notification_time AND summary.total>0`
-	var summary domain.DailySummary
-	var names []string
-	var total int64
-	var localDate time.Time
-	err := r.pool.QueryRow(ctx, query, uuid.UUID(schedule.UserID), pgtype.Time{Microseconds: schedule.NotificationTime.Microseconds(), Valid: true}, now, schedule.Timezone).Scan(&names, &total, &localDate, &summary.ExpiresAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return summary, domain.ErrNotFound
-	}
-	if err != nil {
-		return summary, fmt.Errorf("prepare notification summary: %w", err)
-	}
-	for i, name := range names {
-		letters := []rune(name)
-		if len(letters) > 40 {
-			names[i] = string(letters[:40]) + "…"
-		}
-	}
-	body := strings.Join(names, ", ")
-	if total > int64(len(names)) {
-		body += fmt.Sprintf(" и ещё %d", total-int64(len(names)))
-	}
-	summary.Payload, err = json.Marshal(struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
-		Tag   string `json:"tag"`
-		URL   string `json:"url"`
-	}{
-		Title: fmt.Sprintf("Скоро истекает срок: %d", total), Body: body, Tag: "fridge-daily-" + uuid.UUID(schedule.UserID).String() + "-" + localDate.Format(time.DateOnly), URL: "/fridge",
+func (r *NotificationRepository) GetDailySummary(ctx context.Context, schedule domain.NotificationSchedule) (domain.DailySummary, error) {
+	userID := uuid.UUID(schedule.UserID)
+
+	row, err := r.q.GetNotificationSummary(ctx, sqlc.GetNotificationSummaryParams{
+		UserID:           userID,
+		NotificationTime: durationToPG(schedule.NotificationTime),
+		Timezone:         schedule.Timezone,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.DailySummary{}, domain.ErrNotFound
+	}
 	if err != nil {
-		return summary, fmt.Errorf("encode notification summary: %w", err)
+		return domain.DailySummary{}, fmt.Errorf("get notification summary: %w", err)
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id,endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=$1 AND revoked_at IS NULL ORDER BY id`, uuid.UUID(schedule.UserID))
+
+	payload, err := buildPayload(userID, row.Names, row.Total, row.LocalDate)
 	if err != nil {
-		return summary, fmt.Errorf("list push subscriptions: %w", err)
+		return domain.DailySummary{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var subscription domain.PushSubscription
-		if err = rows.Scan(&subscription.ID, &subscription.Endpoint, &subscription.P256DH, &subscription.Auth); err != nil {
-			return summary, err
-		}
-		summary.Subscriptions = append(summary.Subscriptions, subscription)
+
+	subs, err := r.q.ListActivePushSubscriptions(ctx, userID)
+	if err != nil {
+		return domain.DailySummary{}, fmt.Errorf("list push subscriptions: %w", err)
 	}
-	if err = rows.Err(); err != nil {
-		return summary, fmt.Errorf("read push subscriptions: %w", err)
+
+	summary := domain.DailySummary{
+		Payload:       payload,
+		ExpiresAt:     row.ExpiresAt,
+		Subscriptions: make([]domain.PushSubscription, 0, len(subs)),
 	}
+	for _, sub := range subs {
+		summary.Subscriptions = append(summary.Subscriptions, domain.PushSubscription{
+			ID:       domain.PushSubscriptionID(sub.ID),
+			Endpoint: sub.Endpoint,
+			P256DH:   sub.P256dh,
+			Auth:     sub.Auth,
+		})
+	}
+
 	return summary, nil
 }
 
-func (r *NotificationRepository) CanSend(ctx context.Context, schedule domain.NotificationSchedule, subscriptionID uuid.UUID) (bool, error) {
-	var active bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM push_subscriptions sub JOIN settings s ON s.user_id=sub.user_id
- WHERE sub.id=$1 AND s.user_id=$2 AND sub.revoked_at IS NULL AND s.has_notifications
- AND s.notification_time=$3::time AND s.timezone=$4)`, subscriptionID, uuid.UUID(schedule.UserID), pgtype.Time{Microseconds: schedule.NotificationTime.Microseconds(), Valid: true}, schedule.Timezone).Scan(&active)
+func (r *NotificationRepository) CanSend(
+	ctx context.Context,
+	schedule domain.NotificationSchedule,
+	subscriptionID domain.PushSubscriptionID,
+) (bool, error) {
+	active, err := r.q.CanSendNotification(ctx, sqlc.CanSendNotificationParams{
+		SubscriptionID:   uuid.UUID(subscriptionID),
+		UserID:           uuid.UUID(schedule.UserID),
+		NotificationTime: durationToPG(schedule.NotificationTime),
+		Timezone:         schedule.Timezone,
+	})
 	if err != nil {
 		return false, fmt.Errorf("check push subscription: %w", err)
 	}
+
 	return active, nil
 }
 
-func (r *NotificationRepository) Revoke(ctx context.Context, userID domain.UserID, id uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `UPDATE push_subscriptions SET revoked_at=now(),updated_at=now() WHERE id=$1 AND user_id=$2`, id, uuid.UUID(userID))
-	if err != nil {
-		return fmt.Errorf("revoke invalid push subscription: %w", err)
+type pushPayload struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Tag   string `json:"tag"`
+	URL   string `json:"url"`
+}
+
+func buildPayload(userID uuid.UUID, names []string, total int64, localDate time.Time) ([]byte, error) {
+	shown := make([]string, len(names))
+	for i, name := range names {
+		shown[i] = truncateRunes(name, maxNameRunes)
 	}
-	return nil
+
+	body := strings.Join(shown, ", ")
+	if rest := total - int64(len(names)); rest > 0 {
+		body += fmt.Sprintf(" и ещё %d", rest)
+	}
+
+	payload, err := json.Marshal(pushPayload{
+		Title: fmt.Sprintf("Скоро истекает срок: %d", total),
+		Body:  body,
+		Tag:   tagPrefix + userID.String() + "-" + localDate.Format(time.DateOnly),
+		URL:   fridgeURL,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encode notification payload: %w", err)
+	}
+
+	return payload, nil
+}
+
+func truncateRunes(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+
+	return string(runes[:limit]) + "…"
+}
+
+func durationToPG(d time.Duration) pgtype.Time {
+	return pgtype.Time{Microseconds: d.Microseconds(), Valid: true}
+}
+
+func durationFromPG(t pgtype.Time) time.Duration {
+	return time.Duration(t.Microseconds) * time.Microsecond
 }

@@ -10,7 +10,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /smart-fridge-backend ./cmd/smart-fridge-backend && \
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /api ./cmd/api && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -o /notification-worker ./cmd/notification-worker && \
     CGO_ENABLED=0 GOBIN=/go/bin go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
 
@@ -19,7 +19,7 @@ FROM gcr.io/distroless/static-debian13:latest-amd64 AS build-release-stage
 
 WORKDIR /app
 
-COPY --from=build-stage /smart-fridge-backend /smart-fridge-backend
+COPY --from=build-stage /api /api
 COPY --from=build-stage /notification-worker /notification-worker
 COPY --from=build-stage /go/bin/goose /goose
 COPY --from=build-stage /app/migrations /migrations

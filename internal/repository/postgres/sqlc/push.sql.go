@@ -8,18 +8,8 @@ package sqlc
 import (
 	"context"
 
-	"github.com/google/uuid"
+	"uuid"
 )
-
-const revokePushBrowser = `-- name: RevokePushBrowser :exec
-UPDATE push_subscriptions SET revoked_at=now(),updated_at=now()
-WHERE logout_token_hash = $1 AND revoked_at IS NULL
-`
-
-func (q *Queries) RevokePushBrowser(ctx context.Context, logoutTokenHash *string) error {
-	_, err := q.db.Exec(ctx, revokePushBrowser, logoutTokenHash)
-	return err
-}
 
 const revokePushSubscription = `-- name: RevokePushSubscription :exec
 UPDATE push_subscriptions
@@ -38,6 +28,20 @@ type RevokePushSubscriptionParams struct {
 
 func (q *Queries) RevokePushSubscription(ctx context.Context, arg RevokePushSubscriptionParams) error {
 	_, err := q.db.Exec(ctx, revokePushSubscription, arg.ID, arg.UserID)
+	return err
+}
+
+const revokePushSubscriptions = `-- name: RevokePushSubscriptions :exec
+UPDATE push_subscriptions
+SET
+    revoked_at=now(),
+    updated_at=now()
+WHERE logout_token_hash = $1
+    AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokePushSubscriptions(ctx context.Context, logoutTokenHash *string) error {
+	_, err := q.db.Exec(ctx, revokePushSubscriptions, logoutTokenHash)
 	return err
 }
 

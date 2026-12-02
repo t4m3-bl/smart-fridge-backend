@@ -1,32 +1,37 @@
 package domain
 
 import (
-	"fmt"
-	"net/mail"
-	"strings"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
+type UserID uuid.UUID
+
 type User struct {
-	ID         UserID
-	Email      Email
-	Identities []Identity
+	ID           UserID
+	Email        Email
+	PasswordHash string
+	Identities   []Identity
 }
 
-func NewUser(rawEmail string) (*User, error) {
-	id := uuid.Must(uuid.NewV7())
-
-	email, err := NewEmail(rawEmail)
-	if err != nil {
-		return nil, err
-	}
-
+func NewUser(email Email) *User {
 	return &User{
-		ID:         UserID(id),
+		ID:         UserID(uuid.NewV7()),
 		Email:      email,
 		Identities: make([]Identity, 0),
-	}, nil
+	}
+}
+
+func (u *User) SetPasswordHash(hash string) error {
+	if u.PasswordHash == "" {
+		return NewValidationErr("password_hash", "must not be empty")
+	}
+
+	u.PasswordHash = hash
+	return nil
+}
+
+func (u *User) HasPassword() bool {
+	return u.PasswordHash != ""
 }
 
 func (u *User) HasIdentity(p Provider) bool {
@@ -39,60 +44,20 @@ func (u *User) HasIdentity(p Provider) bool {
 	return false
 }
 
-func (u *User) AddNativeIdentity(passwordHash string) error {
-	if u.HasIdentity(ProviderNative) {
-		return ErrAlreadyExists
+func (u *User) AddIdentity(p Provider, providerUserID string) error {
+	if !p.IsValid() {
+		return NewValidationErr("identity", "invalid provider")
 	}
 
-	identity, err := NewNativeIdentity(u.ID, passwordHash)
-	if err != nil {
-		return err
-	}
-
-	u.Identities = append(u.Identities, *identity)
-	return nil
-}
-
-func (u *User) AddExternalIdentity(p Provider, providerUserID string) error {
 	if u.HasIdentity(p) {
 		return ErrAlreadyExists
 	}
 
-	identity, err := NewExternalIdentity(u.ID, p, providerUserID)
+	identity, err := NewIdentity(p, providerUserID)
 	if err != nil {
 		return err
 	}
 
 	u.Identities = append(u.Identities, *identity)
 	return nil
-}
-
-func (u *User) GetPasswordHash() (string, error) {
-	for _, identity := range u.Identities {
-		if identity.Provider == ProviderNative {
-			return *identity.PasswordHash, nil
-		}
-	}
-
-	return "", ErrUnprocessableEntity
-}
-
-type UserID uuid.UUID
-
-type Email string
-
-const MaxEmailLen = 254
-
-func NewEmail(raw string) (Email, error) {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	if raw == "" || len(raw) > MaxEmailLen {
-		return "", NewValidationErr("email", fmt.Sprintf("string is empty or longer than %v characters", MaxEmailLen))
-	}
-
-	addr, err := mail.ParseAddress(raw)
-	if err != nil || addr.Address != raw || !strings.Contains(addr.Address, ".") {
-		return "", NewValidationErr("email", "string is not an email address")
-	}
-
-	return Email(raw), nil
 }

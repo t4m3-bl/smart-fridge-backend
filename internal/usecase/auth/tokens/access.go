@@ -35,6 +35,7 @@ func NewTokenManager(secret string, ttl time.Duration) (*JWTTokenManager, error)
 }
 
 type Claims struct {
+	Email string `json:"email"`
 	jwt.RegisteredClaims
 }
 
@@ -45,6 +46,7 @@ func (m *JWTTokenManager) Generate(user *domain.User) (dto.Token, error) {
 
 	now := time.Now().UTC()
 	claims := Claims{
+		Email: string(user.Email),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    issuer,
 			Subject:   uuid.UUID(user.ID).String(),

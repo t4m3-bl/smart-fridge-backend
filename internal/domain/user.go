@@ -22,7 +22,7 @@ func NewUser(email Email) *User {
 }
 
 func (u *User) SetPasswordHash(hash string) error {
-	if u.PasswordHash == "" {
+	if hash == "" {
 		return NewValidationErr("password_hash", "must not be empty")
 	}
 

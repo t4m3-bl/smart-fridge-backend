@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"crypto/rand"
+	"smart-fridge-backend/internal/config"
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/dto"
 	"smart-fridge-backend/internal/transport/http/api"
@@ -15,12 +16,12 @@ import (
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
 
-type PushController struct {
-	push    PushSubscriptionRepository
-	cookies *cookie.Factory
+const pushBindingTTL = 365 * 24 * time.Hour
 
-	publicKey      string
-	pushBindingTTL time.Duration
+type PushController struct {
+	push      PushSubscriptionRepository
+	cookies   *cookie.Factory
+	publicKey string
 }
 
 type PushSubscriptionRepository interface {
@@ -29,21 +30,29 @@ type PushSubscriptionRepository interface {
 	RevokeBrowser(context.Context, string) error
 }
 
-func NewPushController(push PushSubscriptionRepository, cookies *cookie.Factory, publicKey string) *PushController {
+func NewPushController(push PushSubscriptionRepository, cookies *cookie.Factory, cfg *config.API) *PushController {
 	return &PushController{
 		push:      push,
 		cookies:   cookies,
-		publicKey: publicKey,
+		publicKey: cfg.PushPublicKey,
 	}
 }
 
 func (c *PushController) GetVapidPublicKey(_ context.Context, _ api.GetVapidPublicKeyRequestObject) (api.GetVapidPublicKeyResponseObject, error) {
+	if c.publicKey == "" {
+		return nil, domain.ErrPushNotConfigured
+	}
+
 	return api.GetVapidPublicKey200JSONResponse{
 		VapidPublicKeySuccessJSONResponse: api.VapidPublicKeySuccessJSONResponse{PublicKey: c.publicKey},
 	}, nil
 }
 
 func (c *PushController) UpsertPushSubscription(ctx context.Context, request api.UpsertPushSubscriptionRequestObject) (api.UpsertPushSubscriptionResponseObject, error) {
+	if c.publicKey == "" {
+		return nil, domain.ErrPushNotConfigured
+	}
+
 	userID, err := middleware.GetUserID(ctx)
 	if err != nil {
 		return nil, err
@@ -67,7 +76,7 @@ func (c *PushController) UpsertPushSubscription(ctx context.Context, request api
 		Body: api.PushSubscriptionRegistered{Id: openapitypes.UUID(id)},
 		Headers: api.UpsertPushSubscription200ResponseHeaders{
 			SetCookie: []string{
-				c.cookies.CreatePushBindingCookie(token, c.pushBindingTTL).String(),
+				c.cookies.CreatePushBindingCookie(token, pushBindingTTL).String(),
 			},
 		},
 	}, nil

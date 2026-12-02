@@ -48,7 +48,7 @@ var infrastructure = fx.Module("infrastructure",
 		fx.Annotate(postgres.NewSessionRepository,
 			fx.As(new(service.SessionRepository)),
 		),
-		fx.Annotate(postgres.NewPushSubscriptionRepository, fx.As(new(service.PushSubscriptionRepository))),
+		fx.Annotate(postgres.NewPushSubscriptionRepository, fx.As(new(controllers.PushSubscriptionRepository))),
 	),
 	fx.Invoke(postgres.RegisterLifecycle),
 )

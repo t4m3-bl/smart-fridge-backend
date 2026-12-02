@@ -35,6 +35,15 @@ type NotificationWorker struct {
 	done      chan struct{}
 }
 
+func New(schedules ScheduleLister, sender DailySender, schedule *scheduler.Scheduler, pollInterval time.Duration) *NotificationWorker {
+	return &NotificationWorker{
+		schedules:    schedules,
+		sender:       sender,
+		pollInterval: pollInterval,
+		scheduler:    schedule,
+	}
+}
+
 func RegisterNotificationLifecycle(lc fx.Lifecycle, w *NotificationWorker) {
 	lc.Append(fx.Hook{
 		OnStart: w.Start,

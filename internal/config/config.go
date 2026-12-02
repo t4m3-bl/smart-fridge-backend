@@ -15,6 +15,7 @@ type API struct {
 	Oauth     OAuth
 	S3Storage S3Storage
 
+	PushPublicKey   string        `env:"PUSH_PUBLIC_KEY"`
 	Env             Env           `env:"APP_ENV" validate:"required,env"`
 	ShutdownTimeout time.Duration `env:"API_SHUTDOWN_TIMEOUT" validate:"required,gt=0"`
 }

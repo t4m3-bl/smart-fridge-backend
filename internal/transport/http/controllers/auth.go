@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"smart-fridge-backend/internal/config"
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/dto"
 	"smart-fridge-backend/internal/transport/http/api"
@@ -27,7 +28,7 @@ func NewAuthController(
 	cookies *cookie.Factory,
 	auth *service.AuthService,
 	session *service.SessionService,
-	frontendURL string,
+	cfg *config.API,
 	push PushSubscriptionRepository,
 ) *AuthController {
 	return &AuthController{
@@ -35,7 +36,7 @@ func NewAuthController(
 		push:        push,
 		auth:        auth,
 		session:     session,
-		frontendURL: frontendURL,
+		frontendURL: cfg.HTTP.FrontendURL,
 	}
 }
 

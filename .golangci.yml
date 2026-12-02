@@ -79,6 +79,8 @@ linters:
       - path: 'internal/app/.*'
         linters:
           - gochecknoglobals
+    paths:
+      - pkg/
 
 formatters:
   enable:

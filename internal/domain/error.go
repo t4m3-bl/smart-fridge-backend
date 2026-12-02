@@ -6,6 +6,7 @@ import (
 )
 
 var (
+	ErrPushNotConfigured       = errors.New("push_not_configured")
 	ErrImageStorageUnavailable = errors.New("image_storage_unavailable")
 	ErrImageStorageFailed      = errors.New("image_storage_failed")
 	ErrVersionConflict         = errors.New("version_conflict")
@@ -17,6 +18,7 @@ var (
 	ErrUnknownProvider         = errors.New("unknown_provider")
 	ErrProviderUnavailable     = errors.New("provider_unavailable")
 	ErrPreconditionRequired    = errors.New("precondition_required")
+	ErrGone                    = errors.New("gone")
 )
 
 type ValidationError struct {

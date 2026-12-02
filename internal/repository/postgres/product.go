@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/repository/postgres/sqlc"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -191,8 +191,7 @@ func mapProduct(row sqlc.Product) *domain.Product {
 }
 
 func productWriteError(operation string, err error) error {
-	var postgresError *pgconn.PgError
-	if errors.As(err, &postgresError) && postgresError.Code == "23503" && postgresError.ConstraintName == "products_category_id_fkey" {
+	if postgresError, ok := errors.AsType[*pgconn.PgError](err); ok && postgresError.Code == "23503" && postgresError.ConstraintName == "products_category_id_fkey" {
 		return domain.NewValidationErr("categoryId", "category not found")
 	}
 	return fmt.Errorf("%s: %w", operation, err)

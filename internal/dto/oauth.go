@@ -1,6 +1,9 @@
 package dto
 
-import "time"
+import (
+	"smart-fridge-backend/internal/domain"
+	"time"
+)
 
 type OAuthOutput struct {
 	State    string
@@ -10,9 +13,9 @@ type OAuthOutput struct {
 }
 
 type OAuthCallbackInput struct {
-	ProviderName string
-	Code         string
-	Verifier     string
+	Provider domain.Provider
+	Code     string
+	Verifier string
 }
 
 type OAuthIdentity struct {

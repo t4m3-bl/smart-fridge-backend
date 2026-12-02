@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"smart-fridge-backend/internal/config"
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/dto"
 	"smart-fridge-backend/internal/transport/http/api"
@@ -19,18 +18,21 @@ type AuthController struct {
 
 	auth    *service.AuthService
 	session *service.SessionService
+	push    PushSubscriptionRepository
 
-	frontendURL config.FrontendURL
+	frontendURL string
 }
 
 func NewAuthController(
 	cookies *cookie.Factory,
 	auth *service.AuthService,
 	session *service.SessionService,
-	frontendURL config.FrontendURL,
+	frontendURL string,
+	push PushSubscriptionRepository,
 ) *AuthController {
 	return &AuthController{
 		cookies:     cookies,
+		push:        push,
 		auth:        auth,
 		session:     session,
 		frontendURL: frontendURL,
@@ -74,6 +76,11 @@ func (c *AuthController) Refresh(ctx context.Context, request api.RefreshRequest
 // Logout handles the request to log out of the system.
 func (c *AuthController) Logout(ctx context.Context, request api.LogoutRequestObject) (api.LogoutResponseObject, error) {
 	refresh := request.Params.RefreshToken
+	if request.Params.PushBinding != nil {
+		if err := c.push.RevokeBrowser(ctx, *request.Params.PushBinding); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := c.session.Revoke(ctx, refresh); err != nil {
 		return nil, err
@@ -82,7 +89,9 @@ func (c *AuthController) Logout(ctx context.Context, request api.LogoutRequestOb
 	return api.Logout204Response{
 		Headers: api.Logout204ResponseHeaders{
 			SetCookie: []string{
-				c.cookies.ClearCookie(cookie.RefreshTokenCookieName).String(),
+				c.cookies.ClearCookie(cookie.RefreshTokenCookieName, cookie.AuthPath).String(),
+				c.cookies.ClearCookie(cookie.PushBindingCookieName, cookie.AuthPath).String(),
+				c.cookies.ClearCookie(cookie.RefreshTokenCookieName, cookie.LegacyRefreshPath).String(),
 			},
 		},
 	}, nil
@@ -90,9 +99,7 @@ func (c *AuthController) Logout(ctx context.Context, request api.LogoutRequestOb
 
 // OauthSignIn handles an authorization request via a third-party provider and redirects to the corresponding authorization site.
 func (c *AuthController) OauthSignIn(_ context.Context, request api.OauthSignInRequestObject) (api.OauthSignInResponseObject, error) {
-	providerName := string(request.Provider)
-
-	output, err := c.auth.OauthSignIn(providerName)
+	output, err := c.auth.OauthSignIn(domain.Provider(request.Provider))
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +124,7 @@ func (c *AuthController) OauthCallback(ctx context.Context, request api.OauthCal
 	}
 
 	if p.Error != nil {
-		return c.redirectWithErrorOnCallback(fmt.Sprintf("%s/login", c.frontendURL), *p.Error), nil
+		return c.redirectWithErrorOnCallback(c.frontendURL+"/login", *p.Error), nil
 	}
 
 	if p.Code == nil || *p.Code == "" {
@@ -125,16 +132,16 @@ func (c *AuthController) OauthCallback(ctx context.Context, request api.OauthCal
 	}
 
 	refresh, err := c.auth.OauthCallback(ctx, dto.OAuthCallbackInput{
-		ProviderName: string(request.Provider),
-		Code:         *p.Code,
-		Verifier:     p.OauthVerifier,
+		Provider: domain.Provider(request.Provider),
+		Code:     *p.Code,
+		Verifier: p.OauthVerifier,
 	})
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrAlreadyExists):
-			return c.redirectWithErrorOnCallback(fmt.Sprintf("%s/login", c.frontendURL), "already_exists"), nil
+			return c.redirectWithErrorOnCallback(c.frontendURL+"/login", "already_exists"), nil
 		case errors.Is(err, domain.ErrProviderUnavailable):
-			return c.redirectWithErrorOnCallback(fmt.Sprintf("%s/login", c.frontendURL), "provider_unavailable"), nil
+			return c.redirectWithErrorOnCallback(c.frontendURL+"/login", "provider_unavailable"), nil
 		}
 
 		return nil, err
@@ -142,10 +149,10 @@ func (c *AuthController) OauthCallback(ctx context.Context, request api.OauthCal
 
 	return api.OauthCallback302Response{
 		Headers: api.OauthCallback302ResponseHeaders{
-			Location: new(fmt.Sprintf("%s/fridge", c.frontendURL)),
+			Location: new(c.frontendURL + "/fridge"),
 			SetCookie: []string{
-				c.cookies.ClearCookie(cookie.OAuthStateCookieName).String(),
-				c.cookies.ClearCookie(cookie.OAuthVerifierCookieName).String(),
+				c.cookies.ClearCookie(cookie.OAuthStateCookieName, cookie.AuthPath).String(),
+				c.cookies.ClearCookie(cookie.OAuthVerifierCookieName, cookie.AuthPath).String(),
 				c.cookies.CreateRefreshTokenCookie(refresh.Body, refresh.TTL).String(),
 			},
 		},
@@ -156,9 +163,9 @@ func (c *AuthController) OauthCallback(ctx context.Context, request api.OauthCal
 func (c *AuthController) authenticate(
 	ctx context.Context,
 	body *api.Credentials,
-	call func(context.Context, dto.CredentialsInput) (dto.TokenPair, error),
+	call func(context.Context, dto.Credentials) (dto.TokenPair, error),
 ) (api.AuthSuccessJSONResponse, error) {
-	pair, err := call(ctx, dto.CredentialsInput{
+	pair, err := call(ctx, dto.Credentials{
 		Email:    string(body.Email),
 		Password: body.Password,
 	})
@@ -180,6 +187,7 @@ func (c *AuthController) newAuthSuccessResponse(pair dto.TokenPair) api.AuthSucc
 		Headers: api.AuthSuccessResponseHeaders{
 			SetCookie: []string{
 				c.cookies.CreateRefreshTokenCookie(pair.Refresh.Body, pair.Refresh.TTL).String(),
+				c.cookies.ClearCookie(cookie.RefreshTokenCookieName, cookie.LegacyRefreshPath).String(),
 			},
 		},
 	}
@@ -191,8 +199,8 @@ func (c *AuthController) redirectWithErrorOnCallback(location, errStr string) ap
 		Headers: api.OauthCallback302ResponseHeaders{
 			Location: new(fmt.Sprintf("%s?error=%s", location, errStr)),
 			SetCookie: []string{
-				c.cookies.ClearCookie(cookie.OAuthStateCookieName).String(),
-				c.cookies.ClearCookie(cookie.OAuthVerifierCookieName).String(),
+				c.cookies.ClearCookie(cookie.OAuthStateCookieName, cookie.AuthPath).String(),
+				c.cookies.ClearCookie(cookie.OAuthVerifierCookieName, cookie.AuthPath).String(),
 			},
 		},
 	}

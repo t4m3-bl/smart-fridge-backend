@@ -313,6 +313,20 @@ type ProductUpdateOperation struct {
 // ProductUpdateOperationType defines model for ProductUpdateOperation.Type.
 type ProductUpdateOperationType string
 
+// PushSubscriptionInput defines model for PushSubscriptionInput.
+type PushSubscriptionInput struct {
+	Endpoint string `json:"endpoint"`
+	Keys     struct {
+		Auth   string `json:"auth"`
+		P256dh string `json:"p256dh"`
+	} `json:"keys"`
+}
+
+// PushSubscriptionRegistered defines model for PushSubscriptionRegistered.
+type PushSubscriptionRegistered struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
 // Settings User settings.
 type Settings struct {
 	HasNotifications *bool        `json:"hasNotifications,omitempty"`
@@ -337,6 +351,11 @@ type TokenResponse struct {
 
 // TokenResponseTokenType defines model for TokenResponse.TokenType.
 type TokenResponseTokenType string
+
+// VapidPublicKey defines model for VapidPublicKey.
+type VapidPublicKey struct {
+	PublicKey string `json:"publicKey"`
+}
 
 // OAuthProvider defines model for OAuthProvider.
 type OAuthProvider = OAuthProviderName
@@ -374,8 +393,12 @@ type TooManyRequests = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// VapidPublicKeySuccess defines model for VapidPublicKeySuccess.
+type VapidPublicKeySuccess = VapidPublicKey
+
 // LogoutParams defines parameters for Logout.
 type LogoutParams struct {
+	PushBinding  *string `form:"push_binding,omitempty" json:"push_binding,omitempty"`
 	RefreshToken *string `form:"refresh_token,omitempty" json:"refresh_token,omitempty"`
 }
 
@@ -409,6 +432,9 @@ type BatchProductsJSONRequestBody = ProductBatchRequest
 
 // PrepareProductImageUploadsJSONRequestBody defines body for PrepareProductImageUploads for application/json ContentType.
 type PrepareProductImageUploadsJSONRequestBody = ProductImageBatchRequest
+
+// UpsertPushSubscriptionJSONRequestBody defines body for UpsertPushSubscription for application/json ContentType.
+type UpsertPushSubscriptionJSONRequestBody = PushSubscriptionInput
 
 // PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
 type PatchSettingsJSONRequestBody = Settings
@@ -582,6 +608,15 @@ type ServerInterface interface {
 	// PrepareProductImageUploads Prepare image uploads
 	// (POST /products/images/batch)
 	PrepareProductImageUploads(ctx *echo.Context) error
+	// UpsertPushSubscription Register or update push subscription
+	// (PUT /push/subscriptions)
+	UpsertPushSubscription(ctx *echo.Context) error
+	// DeletePushSubscription Revoke push subscription
+	// (DELETE /push/subscriptions/{subscriptionId})
+	DeletePushSubscription(ctx *echo.Context, subscriptionId openapi_types.UUID) error
+	// GetVapidPublicKey Get VAPID public key
+	// (GET /push/vapid)
+	GetVapidPublicKey(ctx *echo.Context) error
 	// GetSettings Get settings
 	// (GET /settings)
 	GetSettings(ctx *echo.Context) error
@@ -601,6 +636,17 @@ func (w *ServerInterfaceWrapper) Logout(ctx *echo.Context) error {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params LogoutParams
+
+	if cookie, err := ctx.Cookie("push_binding"); err == nil {
+
+		var value string
+		err = runtime.BindStyledParameterWithOptions("simple", "push_binding", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter push_binding: %s", err))
+		}
+		params.PushBinding = &value
+
+	}
 
 	if cookie, err := ctx.Cookie("refresh_token"); err == nil {
 
@@ -785,6 +831,40 @@ func (w *ServerInterfaceWrapper) PrepareProductImageUploads(ctx *echo.Context) e
 	return err
 }
 
+// UpsertPushSubscription converts echo context to params.
+func (w *ServerInterfaceWrapper) UpsertPushSubscription(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.UpsertPushSubscription(ctx)
+	return err
+}
+
+// DeletePushSubscription converts echo context to params.
+func (w *ServerInterfaceWrapper) DeletePushSubscription(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "subscriptionId" -------------
+	var subscriptionId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subscriptionId", ctx.Param("subscriptionId"), &subscriptionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter subscriptionId: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.DeletePushSubscription(ctx, subscriptionId)
+	return err
+}
+
+// GetVapidPublicKey converts echo context to params.
+func (w *ServerInterfaceWrapper) GetVapidPublicKey(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetVapidPublicKey(ctx)
+	return err
+}
+
 // GetSettings converts echo context to params.
 func (w *ServerInterfaceWrapper) GetSettings(ctx *echo.Context) error {
 	var err error
@@ -862,6 +942,9 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/categories", wrapper.ListCategories, options.OperationMiddlewares["listCategories"]...)
 	router.GET(options.BaseURL+"/settings", wrapper.GetSettings, options.OperationMiddlewares["getSettings"]...)
 	router.PATCH(options.BaseURL+"/settings", wrapper.PatchSettings, options.OperationMiddlewares["patchSettings"]...)
+	router.GET(options.BaseURL+"/push/vapid", wrapper.GetVapidPublicKey, options.OperationMiddlewares["getVapidPublicKey"]...)
+	router.PUT(options.BaseURL+"/push/subscriptions", wrapper.UpsertPushSubscription, options.OperationMiddlewares["upsertPushSubscription"]...)
+	router.DELETE(options.BaseURL+"/push/subscriptions/:subscriptionId", wrapper.DeletePushSubscription, options.OperationMiddlewares["deletePushSubscription"]...)
 
 }
 
@@ -900,6 +983,8 @@ type TooManyRequestsApplicationProblemPlusJSONResponse struct {
 }
 
 type UnauthorizedApplicationProblemPlusJSONResponse Error
+
+type VapidPublicKeySuccessJSONResponse VapidPublicKey
 
 type LogoutRequestObject struct {
 	Params LogoutParams
@@ -1746,6 +1831,205 @@ func (response PrepareProductImageUploads503ApplicationProblemPlusJSONResponse) 
 	return err
 }
 
+type UpsertPushSubscriptionRequestObject struct {
+	Body *UpsertPushSubscriptionJSONRequestBody
+}
+
+type UpsertPushSubscriptionResponseObject interface {
+	VisitUpsertPushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type UpsertPushSubscription200ResponseHeaders struct {
+	SetCookie []string
+}
+
+type UpsertPushSubscription200JSONResponse struct {
+	Body    PushSubscriptionRegistered
+	Headers UpsertPushSubscription200ResponseHeaders
+}
+
+func (response UpsertPushSubscription200JSONResponse) VisitUpsertPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	for _, cookie := range response.Headers.SetCookie {
+		w.Header().Add("Set-Cookie", cookie)
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpsertPushSubscription400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response UpsertPushSubscription400ApplicationProblemPlusJSONResponse) VisitUpsertPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpsertPushSubscription401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response UpsertPushSubscription401ApplicationProblemPlusJSONResponse) VisitUpsertPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpsertPushSubscription409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpsertPushSubscription409ApplicationProblemPlusJSONResponse) VisitUpsertPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpsertPushSubscription500ApplicationProblemPlusJSONResponse struct {
+	InternalServerErrorApplicationProblemPlusJSONResponse
+}
+
+func (response UpsertPushSubscription500ApplicationProblemPlusJSONResponse) VisitUpsertPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.InternalServerErrorApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpsertPushSubscription503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response UpsertPushSubscription503ApplicationProblemPlusJSONResponse) VisitUpsertPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.ServiceUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePushSubscriptionRequestObject struct {
+	SubscriptionId openapi_types.UUID `json:"subscriptionId"`
+}
+
+type DeletePushSubscriptionResponseObject interface {
+	VisitDeletePushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type DeletePushSubscription204Response struct {
+}
+
+func (response DeletePushSubscription204Response) VisitDeletePushSubscriptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeletePushSubscription401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response DeletePushSubscription401ApplicationProblemPlusJSONResponse) VisitDeletePushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePushSubscription500ApplicationProblemPlusJSONResponse struct {
+	InternalServerErrorApplicationProblemPlusJSONResponse
+}
+
+func (response DeletePushSubscription500ApplicationProblemPlusJSONResponse) VisitDeletePushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.InternalServerErrorApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVapidPublicKeyRequestObject struct {
+}
+
+type GetVapidPublicKeyResponseObject interface {
+	VisitGetVapidPublicKeyResponse(w http.ResponseWriter) error
+}
+
+type GetVapidPublicKey200JSONResponse struct {
+	VapidPublicKeySuccessJSONResponse
+}
+
+func (response GetVapidPublicKey200JSONResponse) VisitGetVapidPublicKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.VapidPublicKeySuccessJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVapidPublicKey503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetVapidPublicKey503ApplicationProblemPlusJSONResponse) VisitGetVapidPublicKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.ServiceUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSettingsRequestObject struct {
 }
 
@@ -1955,6 +2239,15 @@ type StrictServerInterface interface {
 	// PrepareProductImageUploads Prepare image uploads
 	// (POST /products/images/batch)
 	PrepareProductImageUploads(ctx context.Context, request PrepareProductImageUploadsRequestObject) (PrepareProductImageUploadsResponseObject, error)
+	// UpsertPushSubscription Register or update push subscription
+	// (PUT /push/subscriptions)
+	UpsertPushSubscription(ctx context.Context, request UpsertPushSubscriptionRequestObject) (UpsertPushSubscriptionResponseObject, error)
+	// DeletePushSubscription Revoke push subscription
+	// (DELETE /push/subscriptions/{subscriptionId})
+	DeletePushSubscription(ctx context.Context, request DeletePushSubscriptionRequestObject) (DeletePushSubscriptionResponseObject, error)
+	// GetVapidPublicKey Get VAPID public key
+	// (GET /push/vapid)
+	GetVapidPublicKey(ctx context.Context, request GetVapidPublicKeyRequestObject) (GetVapidPublicKeyResponseObject, error)
 	// GetSettings Get settings
 	// (GET /settings)
 	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
@@ -2278,6 +2571,93 @@ func (sh *strictHandler) PrepareProductImageUploads(ctx *echo.Context) error {
 	return nil
 }
 
+// UpsertPushSubscription operation middleware
+func (sh *strictHandler) UpsertPushSubscription(ctx *echo.Context) error {
+	var request UpsertPushSubscriptionRequestObject
+
+	var body UpsertPushSubscriptionJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// Bind only the request body, so that path and query parameters
+		// are not also bound into the body struct.
+		err = echo.BindBody(ctx, &body)
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding.
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.UpsertPushSubscription(ctx.Request().Context(), request.(UpsertPushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpsertPushSubscription")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(UpsertPushSubscriptionResponseObject); ok {
+		return validResponse.VisitUpsertPushSubscriptionResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// DeletePushSubscription operation middleware
+func (sh *strictHandler) DeletePushSubscription(ctx *echo.Context, subscriptionId openapi_types.UUID) error {
+	var request DeletePushSubscriptionRequestObject
+
+	request.SubscriptionId = subscriptionId
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.DeletePushSubscription(ctx.Request().Context(), request.(DeletePushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeletePushSubscription")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(DeletePushSubscriptionResponseObject); ok {
+		return validResponse.VisitDeletePushSubscriptionResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetVapidPublicKey operation middleware
+func (sh *strictHandler) GetVapidPublicKey(ctx *echo.Context) error {
+	var request GetVapidPublicKeyRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetVapidPublicKey(ctx.Request().Context(), request.(GetVapidPublicKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVapidPublicKey")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetVapidPublicKeyResponseObject); ok {
+		return validResponse.VisitGetVapidPublicKeyResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
 // GetSettings operation middleware
 func (sh *strictHandler) GetSettings(ctx *echo.Context) error {
 	var request GetSettingsRequestObject
@@ -2345,74 +2725,81 @@ func (sh *strictHandler) PatchSettings(ctx *echo.Context) error {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

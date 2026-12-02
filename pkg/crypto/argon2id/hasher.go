@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -16,38 +17,37 @@ var (
 	ErrMismatch    = errors.New("password mismatch")
 )
 
+var DefaultParams = Params{
+	Memory:     64 * 1024,
+	Iterations: 1,
+	Threads:    uint8(runtime.NumCPU()),
+	SaltLen:    16,
+	KeyLen:     32,
+}
+
 type Params struct {
-	Memory  uint32
-	Time    uint32
-	Threads uint8
-	SaltLen uint32
-	KeyLen  uint32
+	Memory     uint32
+	Iterations uint32
+	Threads    uint8
+	SaltLen    uint32
+	KeyLen     uint32
 }
 
-type Hasher struct {
-	params Params
-}
-
-func NewArgon2idHasher(params Params) *Hasher {
-	return &Hasher{params: params}
-}
-
-func (h Hasher) Hash(plain string) (string, error) {
-	p := h.params
+func Hash(plain string, p Params) (string, error) {
 	salt := make([]byte, p.SaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
 
-	key := argon2.IDKey([]byte(plain), salt, p.Time, p.Memory, p.Threads, p.KeyLen)
+	key := argon2.IDKey([]byte(plain), salt, p.Iterations, p.Memory, p.Threads, p.KeyLen)
 
 	enc := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
-		argon2.Version, p.Memory, p.Time, p.Threads,
+		argon2.Version, p.Memory, p.Iterations, p.Threads,
 		enc.EncodeToString(salt), enc.EncodeToString(key)), nil
 }
 
-func (h Hasher) Compare(hash, plain string) error {
+func Compare(hash, plain string) error {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" {
 		return ErrInvalidHash
@@ -59,7 +59,7 @@ func (h Hasher) Compare(hash, plain string) error {
 	}
 
 	var p Params
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &p.Memory, &p.Time, &p.Threads); err != nil {
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &p.Memory, &p.Iterations, &p.Threads); err != nil {
 		return ErrInvalidHash
 	}
 
@@ -73,8 +73,7 @@ func (h Hasher) Compare(hash, plain string) error {
 		return ErrInvalidHash
 	}
 
-	// #nosec G115
-	got := argon2.IDKey([]byte(plain), salt, p.Time, p.Memory, p.Threads, uint32(len(want)))
+	got := argon2.IDKey([]byte(plain), salt, p.Iterations, p.Memory, p.Threads, uint32(len(want)))
 	if subtle.ConstantTimeCompare(got, want) != 1 {
 		return ErrMismatch
 	}

@@ -1,14 +1,25 @@
 package cookie
 
 import (
+	"math"
 	"net/http"
 	"time"
 )
 
+type Name string
+
 const (
-	RefreshTokenCookieName  = "refresh_token"
-	OAuthStateCookieName    = "oauth_state"
-	OAuthVerifierCookieName = "oauth_verifier"
+	PushBindingCookieName   Name = "push_binding"
+	RefreshTokenCookieName  Name = "refresh_token"
+	OAuthStateCookieName    Name = "oauth_state"
+	OAuthVerifierCookieName Name = "oauth_verifier"
+)
+
+type Path string
+
+const (
+	AuthPath          Path = "/api/v1/auth/"
+	LegacyRefreshPath Path = "/api/v1/auth/refresh"
 )
 
 type Factory struct {
@@ -19,56 +30,41 @@ func NewFactory(secure bool) *Factory {
 	return &Factory{secure: secure}
 }
 
-func (f *Factory) CreateRefreshTokenCookie(value string, ttl time.Duration) *http.Cookie {
+func (f *Factory) newCookie(name Name, value string, ttl time.Duration, sameSite http.SameSite) *http.Cookie {
 	// #nosec G124
 	return &http.Cookie{
-		Name:     RefreshTokenCookieName,
+		Name:     string(name),
 		Value:    value,
-		Path:     "/api/v1/auth/refresh",
-		MaxAge:   int(ttl.Seconds()),
+		Path:     string(AuthPath),
+		MaxAge:   int(math.Ceil(ttl.Seconds())),
 		HttpOnly: true,
 		Secure:   f.secure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	}
+}
+
+func (f *Factory) CreateRefreshTokenCookie(value string, ttl time.Duration) *http.Cookie {
+	return f.newCookie(RefreshTokenCookieName, value, ttl, http.SameSiteLaxMode)
 }
 
 func (f *Factory) CreateOAuthStateCookie(value string, ttl time.Duration) *http.Cookie {
-	// #nosec G124
-	return &http.Cookie{
-		Name:     OAuthStateCookieName,
-		Value:    value,
-		Path:     "/api/v1/auth/",
-		MaxAge:   int(ttl.Seconds()),
-		HttpOnly: true,
-		Secure:   f.secure,
-		SameSite: http.SameSiteLaxMode,
-	}
+	return f.newCookie(OAuthStateCookieName, value, ttl, http.SameSiteLaxMode)
 }
 
 func (f *Factory) CreateOAuthVerifierCookie(value string, ttl time.Duration) *http.Cookie {
-	// #nosec G124
-	return &http.Cookie{
-		Name:     OAuthVerifierCookieName,
-		Value:    value,
-		Path:     "/api/v1/auth/",
-		MaxAge:   int(ttl.Seconds()),
-		HttpOnly: true,
-		Secure:   f.secure,
-		SameSite: http.SameSiteLaxMode,
-	}
+	return f.newCookie(OAuthVerifierCookieName, value, ttl, http.SameSiteLaxMode)
 }
 
-func (f *Factory) ClearCookie(name string) *http.Cookie {
-	path := "/api/v1/auth/"
-	if name == RefreshTokenCookieName {
-		path = "/api/v1/auth/refresh"
-	}
+func (f *Factory) CreatePushBindingCookie(value string, ttl time.Duration) *http.Cookie {
+	return f.newCookie(PushBindingCookieName, value, ttl, http.SameSiteStrictMode)
+}
 
+func (f *Factory) ClearCookie(name Name, path Path) *http.Cookie {
 	// #nosec G124
 	return &http.Cookie{
-		Name:     name,
+		Name:     string(name),
 		Value:    "",
-		Path:     path,
+		Path:     string(path),
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   f.secure,

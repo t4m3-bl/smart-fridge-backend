@@ -7,17 +7,11 @@ import (
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/dto"
 	"smart-fridge-backend/internal/usecase/auth/oauth"
+	"smart-fridge-backend/pkg/crypto/argon2id"
 )
-
-//go:generate go run go.uber.org/mock/mockgen -source=auth.go -destination=mocks/auth_mock.go
 
 type SessionCreator interface {
 	Create(ctx context.Context, user *domain.User) (dto.Token, error)
-}
-
-type PasswordHasher interface {
-	Hash(plain string) (string, error)
-	Compare(hash, plain string) error
 }
 
 type UserRepository interface {
@@ -30,51 +24,45 @@ type OauthTokensGenerator interface {
 	Generate() dto.OAuthTokenPair
 }
 
-type OAuthProviders interface {
-	Use(providerName string) (oauth.Provider, error)
-}
-
 type AuthService struct {
-	user   UserRepository
-	hasher PasswordHasher
+	user UserRepository
 
 	session SessionCreator
 
-	provider OAuthProviders
-	oAuth    OauthTokensGenerator
-	access   AccessTokenGenerator
+	providerRegistry *oauth.Registry
+	oAuth            OauthTokensGenerator
+	access           AccessTokenGenerator
 }
 
 func NewAuthService(
 	auth UserRepository,
-	hasher PasswordHasher,
 	session SessionCreator,
 	access AccessTokenGenerator,
-	provider OAuthProviders,
+	providerRegistry *oauth.Registry,
 	oAuth OauthTokensGenerator,
 ) *AuthService {
 	return &AuthService{
-		user:     auth,
-		hasher:   hasher,
-		session:  session,
-		access:   access,
-		provider: provider,
-		oAuth:    oAuth,
+		user:             auth,
+		session:          session,
+		access:           access,
+		providerRegistry: providerRegistry,
+		oAuth:            oAuth,
 	}
 }
 
-func (s *AuthService) SignUp(ctx context.Context, input dto.CredentialsInput) (dto.TokenPair, error) {
-	pwHash, err := s.hasher.Hash(input.Password)
+func (s *AuthService) SignUp(ctx context.Context, input dto.Credentials) (dto.TokenPair, error) {
+	hash, err := argon2id.Hash(input.Password, argon2id.DefaultParams)
 	if err != nil {
 		return dto.TokenPair{}, fmt.Errorf("sign up: %w", err)
 	}
 
-	user, err := domain.NewUser(input.Email)
+	email, err := domain.NewEmail(input.Email)
 	if err != nil {
 		return dto.TokenPair{}, fmt.Errorf("sign up: %w", err)
 	}
 
-	if err := user.AddNativeIdentity(pwHash); err != nil {
+	user := domain.NewUser(email)
+	if err := user.SetPasswordHash(hash); err != nil {
 		return dto.TokenPair{}, fmt.Errorf("sign up: %w", err)
 	}
 
@@ -82,23 +70,10 @@ func (s *AuthService) SignUp(ctx context.Context, input dto.CredentialsInput) (d
 		return dto.TokenPair{}, fmt.Errorf("sign up: %w", err)
 	}
 
-	refresh, err := s.session.Create(ctx, user)
-	if err != nil {
-		return dto.TokenPair{}, fmt.Errorf("sign up: %w", err)
-	}
-
-	access, err := s.access.Generate(user)
-	if err != nil {
-		return dto.TokenPair{}, fmt.Errorf("create session: %w", err)
-	}
-
-	return dto.TokenPair{
-		Refresh: refresh,
-		Access:  access,
-	}, nil
+	return s.createSession(ctx, user)
 }
 
-func (s *AuthService) SignIn(ctx context.Context, input dto.CredentialsInput) (dto.TokenPair, error) {
+func (s *AuthService) SignIn(ctx context.Context, input dto.Credentials) (dto.TokenPair, error) {
 	email, err := domain.NewEmail(input.Email)
 	if err != nil {
 		return dto.TokenPair{}, fmt.Errorf("sign in: %w", err)
@@ -111,33 +86,19 @@ func (s *AuthService) SignIn(ctx context.Context, input dto.CredentialsInput) (d
 		return dto.TokenPair{}, fmt.Errorf("sign in: %w", err)
 	}
 
-	pwHash, err := user.GetPasswordHash()
-	if err != nil {
+	if !user.HasPassword() {
 		return dto.TokenPair{}, fmt.Errorf("sign in: %w", domain.ErrInvalidCredentials)
 	}
 
-	if err := s.hasher.Compare(pwHash, input.Password); err != nil {
+	if err := argon2id.Compare(user.PasswordHash, input.Password); err != nil {
 		return dto.TokenPair{}, fmt.Errorf("sign in: %w: %w", domain.ErrInvalidCredentials, err)
 	}
 
-	refresh, err := s.session.Create(ctx, user)
-	if err != nil {
-		return dto.TokenPair{}, fmt.Errorf("sign in: %w", err)
-	}
-
-	access, err := s.access.Generate(user)
-	if err != nil {
-		return dto.TokenPair{}, fmt.Errorf("create session: %w", err)
-	}
-
-	return dto.TokenPair{
-		Refresh: refresh,
-		Access:  access,
-	}, nil
+	return s.createSession(ctx, user)
 }
 
-func (s *AuthService) OauthSignIn(providerName string) (dto.OAuthOutput, error) {
-	provider, err := s.provider.Use(providerName)
+func (s *AuthService) OauthSignIn(providerName domain.Provider) (dto.OAuthOutput, error) {
+	provider, err := s.providerRegistry.Get(providerName)
 	if err != nil {
 		return dto.OAuthOutput{}, fmt.Errorf("oauth sign in: %w", err)
 	}
@@ -153,12 +114,7 @@ func (s *AuthService) OauthSignIn(providerName string) (dto.OAuthOutput, error) 
 }
 
 func (s *AuthService) OauthCallback(ctx context.Context, input dto.OAuthCallbackInput) (dto.Token, error) {
-	p, err := domain.ToProvider(input.ProviderName)
-	if err != nil {
-		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
-	}
-
-	provider, err := s.provider.Use(input.ProviderName)
+	provider, err := s.providerRegistry.Get(input.Provider)
 	if err != nil {
 		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
 	}
@@ -168,7 +124,7 @@ func (s *AuthService) OauthCallback(ctx context.Context, input dto.OAuthCallback
 		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
 	}
 
-	user, err := s.user.FindByIdentity(ctx, p, info.ProviderUserID)
+	user, err := s.user.FindByIdentity(ctx, input.Provider, info.ProviderUserID)
 	switch {
 	case err == nil:
 		return s.createOAuthSession(ctx, user)
@@ -176,11 +132,12 @@ func (s *AuthService) OauthCallback(ctx context.Context, input dto.OAuthCallback
 		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
 	}
 
-	user, err = domain.NewUser(info.Email)
+	email, err := domain.NewEmail(info.Email)
 	if err != nil {
 		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
 	}
 
+	user = domain.NewUser(email)
 	_, err = s.user.FindByEmail(ctx, user.Email)
 	switch {
 	case err == nil:
@@ -189,7 +146,7 @@ func (s *AuthService) OauthCallback(ctx context.Context, input dto.OAuthCallback
 		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
 	}
 
-	if err := user.AddExternalIdentity(p, info.ProviderUserID); err != nil {
+	if err := user.AddIdentity(input.Provider, info.ProviderUserID); err != nil {
 		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
 	}
 
@@ -200,10 +157,27 @@ func (s *AuthService) OauthCallback(ctx context.Context, input dto.OAuthCallback
 	return s.createOAuthSession(ctx, user)
 }
 
+func (s *AuthService) createSession(ctx context.Context, user *domain.User) (dto.TokenPair, error) {
+	refresh, err := s.session.Create(ctx, user)
+	if err != nil {
+		return dto.TokenPair{}, fmt.Errorf("create session: %w", err)
+	}
+
+	access, err := s.access.Generate(user)
+	if err != nil {
+		return dto.TokenPair{}, fmt.Errorf("create session: %w", err)
+	}
+
+	return dto.TokenPair{
+		Refresh: refresh,
+		Access:  access,
+	}, nil
+}
+
 func (s *AuthService) createOAuthSession(ctx context.Context, user *domain.User) (dto.Token, error) {
 	refresh, err := s.session.Create(ctx, user)
 	if err != nil {
-		return dto.Token{}, fmt.Errorf("oauth callback: %w", err)
+		return dto.Token{}, fmt.Errorf("create oauth session: %w", err)
 	}
 
 	return refresh, nil

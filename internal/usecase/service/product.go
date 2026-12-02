@@ -3,13 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/dto"
 	"strings"
-	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 )
 
 type ProductRepository interface {
@@ -42,6 +39,7 @@ func (s *ProductService) List(ctx context.Context, userID domain.UserID) ([]dto.
 	for i := range products {
 		outputs = append(outputs, s.toOutput(ctx, &products[i]))
 	}
+
 	return outputs, nil
 }
 
@@ -84,7 +82,7 @@ func (s *ProductService) Update(ctx context.Context, userID domain.UserID, in dt
 	}
 
 	if oldImageKey != nil && (updated.ImageKey == nil || *oldImageKey != *updated.ImageKey) {
-		s.cleanupImage(ctx, *oldImageKey)
+		_ = s.storage.Delete(ctx, *oldImageKey)
 	}
 
 	return s.toOutput(ctx, updated), nil
@@ -101,7 +99,7 @@ func (s *ProductService) Delete(ctx context.Context, userID domain.UserID, in dt
 	}
 
 	if deleted.ImageKey != nil {
-		s.cleanupImage(ctx, *deleted.ImageKey)
+		_ = s.storage.Delete(ctx, *deleted.ImageKey)
 	}
 
 	return dto.ProductOutput{Product: deleted}, nil
@@ -138,19 +136,12 @@ func (s *ProductService) toOutput(ctx context.Context, product *domain.Product) 
 	if product == nil || product.ImageKey == nil {
 		return output
 	}
-	link, err := s.storage.PresignGet(ctx, *product.ImageKey, 15*time.Minute)
+
+	link, err := s.storage.PresignGet(ctx, *product.ImageKey)
 	if err != nil {
-		slog.WarnContext(ctx, "generate product image URL failed", "error", err)
 		return output
 	}
+
 	output.ImageURL = &link
 	return output
-}
-
-func (s *ProductService) cleanupImage(ctx context.Context, key string) {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	if err := s.storage.Delete(cleanupCtx, key); err != nil {
-		slog.WarnContext(cleanupCtx, "delete unused product image failed", "key", key, "error", err)
-	}
 }

@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-//go:generate go run go.uber.org/mock/mockgen -source=session.go -destination=mocks/session_mock.go
-
 type UserFinder interface {
 	FindByID(ctx context.Context, id domain.UserID) (*domain.User, error)
 }

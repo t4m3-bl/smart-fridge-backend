@@ -14,10 +14,17 @@ type API struct {
 	Auth      JWTBearer
 	Oauth     OAuth
 	S3Storage S3Storage
+	ML        ML
 
 	PushPublicKey   string        `env:"PUSH_PUBLIC_KEY"`
 	Env             Env           `env:"APP_ENV" validate:"required,env"`
 	ShutdownTimeout time.Duration `env:"API_SHUTDOWN_TIMEOUT" validate:"required,gt=0"`
+}
+
+type ML struct {
+	Address  string        `env:"ML_ADDRESS"`
+	Timeout  time.Duration `env:"ML_TIMEOUT" envDefault:"10s" validate:"gt=0"`
+	Insecure bool          `env:"ML_INSECURE" envDefault:"false"`
 }
 
 type NotificationWorker struct {

@@ -1,6 +1,6 @@
 package dto
 
-type CredentialsInput struct {
+type Credentials struct {
 	Email    string
 	Password string
 }

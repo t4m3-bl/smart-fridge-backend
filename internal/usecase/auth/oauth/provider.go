@@ -2,47 +2,39 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"smart-fridge-backend/internal/config"
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/dto"
-	"time"
 )
 
-//go:generate go run go.uber.org/mock/mockgen -source=provider.go -destination=mocks/provider_mock.go
-
-const httpTimeout = 10 * time.Second
+var ErrUnknownProvider = errors.New("unknown provider")
 
 type Provider interface {
 	AuthCodeURL(state, verifier string) string
 	Exchange(ctx context.Context, code, verifier string) (dto.OAuthIdentity, error)
 }
 
-type BaseProvider struct {
+type Registry struct {
 	providers map[domain.Provider]Provider
 }
 
-func New(cfg config.OAuth) *BaseProvider {
-	client := &http.Client{Timeout: httpTimeout}
-	providers := make(map[domain.Provider]Provider)
+func NewRegistry(cfg config.OAuth) *Registry {
+	client := &http.Client{Timeout: cfg.ClientTimeout}
 
-	if pCfg, ok := cfg.Providers[domain.ProviderYandex]; ok {
-		providers[domain.ProviderYandex] = NewYandexProvider(pCfg, client)
+	return &Registry{
+		providers: map[domain.Provider]Provider{
+			domain.ProviderYandex: NewYandexProvider(cfg.Yandex, client),
+		},
 	}
-
-	return &BaseProvider{providers: providers}
 }
 
-func (p *BaseProvider) Use(providerName string) (Provider, error) {
-	providerType, err := domain.ToProvider(providerName)
-	if err != nil {
-		return nil, domain.ErrUnknownProvider
-	}
-
-	provider, ok := p.providers[providerType]
+func (r *Registry) Get(name domain.Provider) (Provider, error) {
+	p, ok := r.providers[name]
 	if !ok {
-		return nil, domain.ErrUnknownProvider
+		return nil, ErrUnknownProvider
 	}
 
-	return provider, nil
+	return p, nil
 }

@@ -4,17 +4,8 @@ services:
     image: smart-fridge-backend:latest
     ports:
       - "8080:8080"
-    environment:
-      SMART_FRIDGE_AUTH_JWT_SECRET: ${SMART_FRIDGE_AUTH_JWT_SECRET}
-      SMART_FRIDGE_OAUTH_YANDEX_CLIENT_ID: ${SMART_FRIDGE_OAUTH_YANDEX_CLIENT_ID}
-      SMART_FRIDGE_OAUTH_YANDEX_CLIENT_SECRET: ${SMART_FRIDGE_OAUTH_YANDEX_CLIENT_SECRET}
-      SMART_FRIDGE_STORAGE_ENDPOINT: ${SMART_FRIDGE_STORAGE_ENDPOINT:-}
-      SMART_FRIDGE_STORAGE_REGION: ${SMART_FRIDGE_STORAGE_REGION:-}
-      SMART_FRIDGE_STORAGE_BUCKET: ${SMART_FRIDGE_STORAGE_BUCKET:-}
-      SMART_FRIDGE_STORAGE_ACCESS_KEY_ID: ${SMART_FRIDGE_STORAGE_ACCESS_KEY_ID:-}
-      SMART_FRIDGE_STORAGE_SECRET_ACCESS_KEY: ${SMART_FRIDGE_STORAGE_SECRET_ACCESS_KEY:-}
-      SMART_FRIDGE_STORAGE_UPLOAD_TTL: ${SMART_FRIDGE_STORAGE_UPLOAD_TTL:-15m}
-      SMART_FRIDGE_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+    env_file:
+      - .env
     depends_on:
       postgres:
         condition: service_healthy
@@ -37,6 +28,20 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  notification-worker:
+    build: .
+    image: smart-fridge-backend:latest
+    entrypoint: ["/notification-worker"]
+    restart: unless-stopped
+    stop_grace_period: 20s
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   migrate:
     image: smart-fridge-backend:latest

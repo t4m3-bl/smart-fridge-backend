@@ -2,15 +2,9 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"log/slog"
-	"smart-fridge-backend/migrations"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-	"github.com/pressly/goose/v3/lock"
 	"go.uber.org/fx"
 )
 
@@ -28,7 +22,7 @@ func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+/*func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	db := stdlib.OpenDBFromPool(pool)
 	defer func(db *sql.DB) {
 		if err := db.Close(); err != nil {
@@ -58,7 +52,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 
 	return nil
-}
+}*/
 
 func RegisterLifecycle(lc fx.Lifecycle, pool *pgxpool.Pool) {
 	lc.Append(fx.Hook{

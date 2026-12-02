@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"smart-fridge-backend/internal/domain"
 	"smart-fridge-backend/internal/repository/postgres/sqlc"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+const pgUniqueViolation = "23505"
 
 type UserRepository struct {
 	pool *pgxpool.Pool
@@ -19,126 +21,130 @@ type UserRepository struct {
 }
 
 func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
-	return &UserRepository{
-		pool: pool,
-		q:    sqlc.New(pool),
-	}
+	return &UserRepository{pool: pool, q: sqlc.New(pool)}
 }
 
 func (r *UserRepository) Create(ctx context.Context, user *domain.User) error {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
+	userID := uuid.UUID(user.ID)
 
-	// --- TRANSACTION BEGIN ---
-	qtx := r.q.WithTx(tx)
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		qtx := r.q.WithTx(tx)
 
-	if err := qtx.CreateUser(ctx, sqlc.CreateUserParams{
-		ID:    uuid.UUID(user.ID),
-		Email: string(user.Email),
-	}); err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
-			return fmt.Errorf("create user: %w", domain.ErrAlreadyExists)
-		}
-		return fmt.Errorf("create user: %w", err)
-	}
-
-	for _, identity := range user.Identities {
-		if err := qtx.CreateIdentity(ctx, sqlc.CreateIdentityParams{
-			ID:             uuid.UUID(identity.IdentityID),
-			UserID:         uuid.UUID(user.ID),
-			Provider:       identity.Provider.String(),
-			ProviderUserID: identity.ProviderUserID,
-			PasswordHash:   identity.PasswordHash,
+		if err := qtx.CreateUser(ctx, sqlc.CreateUserParams{
+			ID:           userID,
+			Email:        string(user.Email),
+			PasswordHash: nilIfEmpty(user.PasswordHash),
 		}); err != nil {
-			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
-				return fmt.Errorf("add identity: %w", domain.ErrAlreadyExists)
-			}
-			return fmt.Errorf("add identity: %w", err)
+			return mapWriteErr("create user", err)
 		}
-	}
-	// --- TRANSACTION END ---
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
+		for _, identity := range user.Identities {
+			if err := qtx.CreateIdentity(ctx, sqlc.CreateIdentityParams{
+				UserID:         userID,
+				Provider:       string(identity.Provider),
+				ProviderUserID: identity.ProviderUserID,
+			}); err != nil {
+				return mapWriteErr("create identity", err)
+			}
+		}
 
-	return nil
+		if err := qtx.CreateDefaultSettings(ctx, userID); err != nil {
+			return fmt.Errorf("create default settings: %w", err)
+		}
+
+		return nil
+	})
 }
 
 func (r *UserRepository) FindByEmail(ctx context.Context, email domain.Email) (*domain.User, error) {
 	row, err := r.q.GetUserByEmail(ctx, string(email))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("find user by email: %w", domain.ErrNotFound)
-		}
-		return nil, fmt.Errorf("find user by email: %w", err)
+		return nil, mapReadErr("find user by email", err)
 	}
 
-	return r.withIdentities(ctx, &domain.User{
-		ID:    domain.UserID(row.ID),
-		Email: email,
-	})
+	return r.hydrate(ctx, row)
 }
 
 func (r *UserRepository) FindByID(ctx context.Context, id domain.UserID) (*domain.User, error) {
 	row, err := r.q.GetUserByID(ctx, uuid.UUID(id))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("find user by id: %w", domain.ErrNotFound)
-		}
-		return nil, fmt.Errorf("find user by id: %w", err)
+		return nil, mapReadErr("find user by id", err)
 	}
 
-	return r.withIdentities(ctx, &domain.User{
-		ID:    id,
-		Email: domain.Email(row.Email),
-	})
+	return r.hydrate(ctx, row)
 }
 
-func (r *UserRepository) FindByIdentity(ctx context.Context, provider domain.Provider, uid string) (*domain.User, error) {
+func (r *UserRepository) FindByIdentity(
+	ctx context.Context,
+	provider domain.Provider,
+	providerUserID string,
+) (*domain.User, error) {
 	row, err := r.q.GetUserByIdentity(ctx, sqlc.GetUserByIdentityParams{
-		Provider:       provider.String(),
-		ProviderUserID: &uid,
+		Provider:       string(provider),
+		ProviderUserID: providerUserID,
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("find user by identity: %w", domain.ErrNotFound)
-		}
-		return nil, fmt.Errorf("find user by identity: %w", err)
+		return nil, mapReadErr("find user by identity", err)
 	}
 
-	return r.withIdentities(ctx, &domain.User{
-		ID:    domain.UserID(row.ID),
-		Email: domain.Email(row.Email),
-	})
+	return r.hydrate(ctx, row)
 }
 
-func (r *UserRepository) withIdentities(ctx context.Context, user *domain.User) (*domain.User, error) {
-	rows, err := r.q.GetIdentitiesByUserID(ctx, uuid.UUID(user.ID))
+func (r *UserRepository) hydrate(ctx context.Context, row sqlc.User) (*domain.User, error) {
+	rows, err := r.q.GetIdentitiesByUserID(ctx, row.ID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get identities: %w", err)
 	}
 
-	user.Identities = make([]domain.Identity, 0, len(rows))
-	for _, row := range rows {
-		provider, err := domain.ToProvider(row.Provider)
+	identities := make([]domain.Identity, 0, len(rows))
+	for _, ir := range rows {
+		provider, err := domain.ToProvider(ir.Provider)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("identity provider %q: %w", ir.Provider, err)
 		}
 
-		user.Identities = append(user.Identities, domain.Identity{
-			IdentityID:     domain.IdentityID(row.ID),
-			UserID:         domain.UserID(row.UserID),
+		identities = append(identities, domain.Identity{
 			Provider:       provider,
-			ProviderUserID: row.ProviderUserID,
-			PasswordHash:   row.PasswordHash,
+			ProviderUserID: ir.ProviderUserID,
 		})
 	}
 
-	return user, nil
+	return &domain.User{
+		ID:           domain.UserID(row.ID),
+		Email:        domain.Email(row.Email),
+		PasswordHash: derefString(row.PasswordHash),
+		Identities:   identities,
+	}, nil
+}
+
+func mapReadErr(op string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%s: %w", op, domain.ErrNotFound)
+	}
+
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+func mapWriteErr(op string, err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == pgUniqueViolation {
+		return fmt.Errorf("%s: %w", op, domain.ErrAlreadyExists)
+	}
+
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+func nilIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+
+	return &s
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+
+	return *s
 }

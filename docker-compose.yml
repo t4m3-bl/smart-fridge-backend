@@ -60,5 +60,12 @@ services:
       postgres:
         condition: service_healthy
 
+  frontend:
+    image: smart-fridge-frontend:latest
+    restart: unless-stopped
+
+  ml-service:
+    image: smart-fridge-ml-service:latest
+
 volumes:
   postgres-data:

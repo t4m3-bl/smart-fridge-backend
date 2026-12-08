@@ -90,7 +90,7 @@ paths:
       parameters:
         - name: refresh_token
           in: cookie
-          required: true
+          required: false
           schema:
             type: string
       responses:
@@ -216,6 +216,7 @@ paths:
             On success the refresh cookie is set and the app calls /auth/refresh.
             On failure no refresh cookie is set and the query string contains `error`:
             `access_denied` (the user declined access),
+            `invalid_grant` (the authorization code expired or was already used),
             `email_required` (the provider did not return an email),
             `email_taken` (a user with this email already exists).
           headers:

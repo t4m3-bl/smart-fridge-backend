@@ -62,7 +62,10 @@ func (c *AuthController) SignIn(ctx context.Context, req api.SignInRequestObject
 
 // Refresh handles the request to update the session and its associated tokens.
 func (c *AuthController) Refresh(ctx context.Context, request api.RefreshRequestObject) (api.RefreshResponseObject, error) {
-	oldRefresh := request.Params.RefreshToken
+	if request.Params.RefreshToken == nil || *request.Params.RefreshToken == "" {
+		return nil, domain.ErrInvalidSession
+	}
+	oldRefresh := *request.Params.RefreshToken
 
 	pair, err := c.session.Rotate(ctx, oldRefresh)
 	if err != nil {
@@ -139,6 +142,8 @@ func (c *AuthController) OauthCallback(ctx context.Context, request api.OauthCal
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, domain.ErrOAuthCodeInvalid):
+			return c.redirectWithErrorOnCallback(c.frontendURL+"/login", "invalid_grant"), nil
 		case errors.Is(err, domain.ErrAlreadyExists):
 			return c.redirectWithErrorOnCallback(c.frontendURL+"/login", "already_exists"), nil
 		case errors.Is(err, domain.ErrProviderUnavailable):

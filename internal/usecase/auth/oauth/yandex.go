@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,7 +52,11 @@ func (p *YandexProvider) Exchange(ctx context.Context, code, verifier string) (d
 
 	token, err := p.cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return dto.OAuthIdentity{}, fmt.Errorf("exchange code: %w", err)
+		var responseError *oauth2.RetrieveError
+		if errors.As(err, &responseError) && responseError.ErrorCode == "invalid_grant" {
+			return dto.OAuthIdentity{}, domain.ErrOAuthCodeInvalid
+		}
+		return dto.OAuthIdentity{}, fmt.Errorf("exchange code: %w", domain.ErrProviderUnavailable)
 	}
 
 	info, err := p.fetchUserInfo(ctx, token.AccessToken)
